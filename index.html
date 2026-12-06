@@ -421,6 +421,11 @@ secretPrintBtn.addEventListener('click', function(e) {
 // it's left in the chain but will just fail harmlessly without a key.
 const CORSPROXY_IO_KEY = 'YOUR_CORSPROXY_KEY_HERE';
 const CORS_PROXIES = [
+  // Tania's own server-side fetcher (Netlify function, no CORS restriction at all since the fetch
+  // happens server-side) -- added Dec 5 2026 after every one of the free public proxies below
+  // started failing at once. Listed first so it normally answers before the free fallbacks even
+  // finish, but they stay in the race as a backup if this ever has an outage of its own.
+  { build: u => 'https://webswan-billing.netlify.app/.netlify/functions/fetch-page-proxy?url=' + encodeURIComponent(u), extract: async res => await res.text() },
   { build: u => 'https://test.cors.workers.dev/?' + u, extract: async res => await res.text() },
   { build: u => 'https://api.cors.lol/?url=' + encodeURIComponent(u), extract: async res => await res.text() },
   { build: u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u), extract: async res => await res.text() },
@@ -1147,7 +1152,7 @@ const wcagText={
 // Attorney General can seek per violation; most comprehensive privacy laws
 // only apply to businesses above a size threshold (e.g. number of state
 // residents whose data they process). Re-check annually - these change.
-const places = ['Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut','Delaware','District of Columbia','Florida','Georgia','Hawaii','Idaho','Illinois','Indiana','Iowa','Kansas','Kentucky','Louisiana','Maine','Maryland','Massachusetts','Michigan','Minnesota','Mississippi','Missouri','Montana','Nebraska','Nevada','New Hampshire','New Jersey','New Mexico','New York','North Carolina','North Dakota','Ohio','Oklahoma','Oregon','Pennsylvania','Rhode Island','South Carolina','South Dakota','Tennessee','Texas','Utah','Vermont','Virginia','Washington','West Virginia','Wisconsin','Wyoming'];
+const places = ['Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut','Delaware','District of Columbia','Florida','Georgia','Hawaii','Idaho','Illinois','Indiana','Iowa','Kansas','Kentucky','Louisiana','Maine','Maryland','Massachusetts','Michigan','Minnesota','Mississippi','Missouri','Montana','Nebraska','Nevada','New Hampshire','New Jersey','New Mexico','New York','North Carolina','North Dakota','Ohio','Oklahoma','Oregon','Pennsylvania','Puerto Rico','Rhode Island','South Carolina','South Dakota','Tennessee','Texas','Utah','Vermont','Virginia','Washington','West Virginia','Wisconsin','Wyoming'];
 // [law, effective date, max penalty]
 const PRIVACY_LAWS = {
   'California':['California Consumer Privacy Act as amended by the CPRA (CCPA/CPRA)','In effect since Jan 1, 2020','Up to $2,663 per violation; up to $7,988 per intentional violation or violation involving minors under 16'],
