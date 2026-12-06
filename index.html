@@ -403,11 +403,17 @@ secretPrintBtn.addEventListener('click', function(e) {
   e.stopPropagation();
   printReport();
 });
-// ========== CORS PROXIES (with fallback chain) ==========
+// ========== CORS PROXIES (raced in parallel, not tried one at a time) ==========
 // A single proxy going down (rate limit, outage) used to silently fail the
-// whole scan and paint every check red. We now try SIX proxies in turn and
-// only give up - with an honest "couldn't verify" message - if all of them
-// fail. Order matters: cheapest/most-reliable-without-a-key first.
+// whole scan and paint every check red - and even with a fallback list,
+// trying them one at a time meant a visitor could sit on a spinner for the
+// best part of a minute while every dead proxy ate its own timeout before
+// the next one even started. Free CORS-proxy services go down or get
+// rate-limited unpredictably and often several at once, so we now fire ALL
+// of them at the same time and use whichever answers first - a working
+// proxy gets its answer back in a couple of seconds even when two or three
+// others are currently down, and we only give up - with an honest "couldn't
+// verify" message - if every single one fails.
 //
 // NOTE for Tania: corsproxy.io recently started requiring a free API key
 // (10,000 requests/month free). If you sign up at corsproxy.io and get a
@@ -415,6 +421,8 @@ secretPrintBtn.addEventListener('click', function(e) {
 // it's left in the chain but will just fail harmlessly without a key.
 const CORSPROXY_IO_KEY = 'YOUR_CORSPROXY_KEY_HERE';
 const CORS_PROXIES = [
+  { build: u => 'https://test.cors.workers.dev/?' + u, extract: async res => await res.text() },
+  { build: u => 'https://api.cors.lol/?url=' + encodeURIComponent(u), extract: async res => await res.text() },
   { build: u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u), extract: async res => await res.text() },
   { build: u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u), extract: async res => await res.text() },
   { build: u => 'https://thingproxy.freeboard.io/fetch/' + u, extract: async res => await res.text() },
@@ -432,32 +440,37 @@ function timeout(ms) {
   // sandboxed previews alike.
   return new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out')), ms));
 }
-async function fetchViaProxies(url, timeoutMs = 9000) {
-  let lastError = null;
-  for (const proxy of CORS_PROXIES) {
-    try {
-      const response = await Promise.race([fetch(proxy.build(url)), timeout(timeoutMs)]);
-      if (!response.ok) { lastError = new Error(`HTTP ${response.status}`); continue; }
-      const html = await Promise.race([proxy.extract(response), timeout(timeoutMs)]);
-      if (!html || html.length < 50) { lastError = new Error('Empty response'); continue; }
-      // Guard against a proxy silently handing back its own marketing/login
-      // page instead of the target site (this is what corsproxy.io does
-      // when no valid key is supplied) - such pages won't contain the
-      // target hostname anywhere in the markup.
-      try {
-        const targetHost = new URL(url).hostname.replace(/^www\./, '');
-        if (targetHost && !html.toLowerCase().includes(targetHost.toLowerCase())) {
-          lastError = new Error('Proxy returned unrelated content');
-          continue;
-        }
-      } catch (_) { /* ignore host-check errors, fall through to using html */ }
-      return html;
-    } catch (err) {
-      lastError = err;
-      continue;
+async function fetchOneProxy(proxy, url, timeoutMs) {
+  const response = await Promise.race([fetch(proxy.build(url)), timeout(timeoutMs)]);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const html = await Promise.race([proxy.extract(response), timeout(timeoutMs)]);
+  if (!html || html.length < 50) throw new Error('Empty response');
+  // Guard against a proxy silently handing back its own marketing/login
+  // page instead of the target site (this is what corsproxy.io does
+  // when no valid key is supplied) - such pages won't contain the
+  // target hostname anywhere in the markup.
+  try {
+    const targetHost = new URL(url).hostname.replace(/^www\./, '');
+    if (targetHost && !html.toLowerCase().includes(targetHost.toLowerCase())) {
+      throw new Error('Proxy returned unrelated content');
     }
-  }
-  throw lastError || new Error('All proxies failed');
+  } catch (e) { if (e instanceof Error && e.message === 'Proxy returned unrelated content') throw e; /* else ignore host-check errors, fall through to using html */ }
+  return html;
+}
+async function fetchViaProxies(url, timeoutMs = 7000) {
+  return new Promise((resolve, reject) => {
+    const attempts = CORS_PROXIES.map(proxy => fetchOneProxy(proxy, url, timeoutMs));
+    let remaining = attempts.length;
+    let lastError = null;
+    if (!remaining) { reject(new Error('No proxies configured')); return; }
+    attempts.forEach(p => {
+      p.then(resolve).catch(err => {
+        lastError = err;
+        remaining -= 1;
+        if (remaining === 0) reject(lastError || new Error('All proxies failed'));
+      });
+    });
+  });
 }
 // ========== THE ACCURATE SCANNING LOGIC ==========
 // (Unchanged. The scored checks below work exactly as before. The new WCAG
